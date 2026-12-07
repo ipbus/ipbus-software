@@ -53,7 +53,7 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/ip/tcp.hpp>
-#include <boost/asio/deadline_timer.hpp>
+#include <boost/asio/steady_timer.hpp>
 
 #include "uhal/ClientInterface.hpp"
 #include "uhal/log/exception.hpp"
@@ -197,7 +197,7 @@ namespace uhal
       boost::asio::ip::tcp::resolver::results_type mEndpoint;
 
       //! The mechanism for providing the time-out
-      boost::asio::deadline_timer mDeadlineTimer;
+      boost::asio::steady_timer mDeadlineTimer;
 
       /// Needed when multi-threading to stop the boost::asio::io_context thinking it has nothing to do and so close the socket
       boost::asio::executor_work_guard<boost::asio::io_context::executor_type> mIOserviceWork;

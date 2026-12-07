@@ -75,6 +75,9 @@ namespace uhal
     mFlushDone ( true ),
     mAsynchronousException ( NULL )
   {
+    // A default-constructed steady_timer expires at the clock's epoch, i.e. already in the past: without this,
+    // the first CheckDeadline() would close the socket straight away. No deadline until an operation sets one.
+    mDeadlineTimer.expires_at ( boost::asio::steady_timer::time_point::max() );
     mDeadlineTimer.async_wait ([this] (const boost::system::error_code&) { this->CheckDeadline(); });
 
     // Extract value of 'max_payload_size' attribute, if present
@@ -161,7 +164,7 @@ namespace uhal
   void TCP< InnerProtocol , nr_buffers_per_send >::connect()
   {
       log ( Info() , "Attempting to create TCP connection to '" , mEndpoint.begin()->host_name() , "' port " , mEndpoint.begin()->service_name() , "." );
-    mDeadlineTimer.expires_from_now ( this->getBoostTimeoutPeriod() );
+    mDeadlineTimer.expires_after ( std::chrono::microseconds ( this->getBoostTimeoutPeriod().total_microseconds() ) );
     boost::system::error_code lErrorCode;
     boost::asio::connect ( mSocket , mEndpoint , lErrorCode );
 
@@ -175,7 +178,7 @@ namespace uhal
       exception::TcpConnectionFailure lExc;
       std::ostringstream oss;
 
-      if ( mDeadlineTimer.expires_at () == boost::posix_time::pos_infin )
+      if ( mDeadlineTimer.expiry () == boost::asio::steady_timer::time_point::max() )
       {
         oss << "Timeout (" << this->getBoostTimeoutPeriod().total_milliseconds() << " milliseconds) occurred when connecting to ";
       }
@@ -224,14 +227,7 @@ namespace uhal
     log ( Debug() , "Sending " , Integer ( mSendByteCounter ) , " bytes from ", Integer ( mDispatchBuffers.size() ), " buffers" );
     mSendByteCounter = htonl ( mSendByteCounter );
 
-    mDeadlineTimer.expires_from_now ( this->getBoostTimeoutPeriod() );
-
-    // Patch for suspected bug in using boost asio with boost python; see https://svnweb.cern.ch/trac/cactus/ticket/323#comment:7
-    while ( mDeadlineTimer.expires_from_now() < boost::posix_time::microseconds ( 600 ) )
-    {
-      log ( Debug() , "Resetting deadline timer since it just got set to strange value, likely due to a bug within boost (expires_from_now was: ", mDeadlineTimer.expires_from_now() , ")." );
-      mDeadlineTimer.expires_from_now ( this->getBoostTimeoutPeriod() );
-    }
+    mDeadlineTimer.expires_after ( std::chrono::microseconds ( this->getBoostTimeoutPeriod().total_microseconds() ) );
 
     boost::asio::async_write ( mSocket , lAsioSendBuffer , [&] (const boost::system::error_code& e, std::size_t n) { this->write_callback(e, n); });
     mPacketsInFlight += mDispatchBuffers.size();
@@ -256,7 +252,7 @@ namespace uhal
       return;
     }
 
-    if ( mDeadlineTimer.expires_at () == boost::posix_time::pos_infin )
+    if ( mDeadlineTimer.expiry () == boost::asio::steady_timer::time_point::max() )
     {
       mAsynchronousException = new exception::TcpTimeout();
       log ( *mAsynchronousException , "Timeout (" , Integer ( this->getBoostTimeoutPeriod().total_milliseconds() ) , " milliseconds) occurred for send to ",
@@ -327,14 +323,7 @@ namespace uhal
     lAsioReplyBuffer.push_back ( boost::asio::mutable_buffer ( &mReplyByteCounter , 4 ) );
     log ( Debug() , "Getting reply byte counter" );
     boost::asio::ip::tcp::endpoint lEndpoint;
-    mDeadlineTimer.expires_from_now ( this->getBoostTimeoutPeriod() );
-
-    // Patch for suspected bug in using boost asio with boost python; see https://svnweb.cern.ch/trac/cactus/ticket/323#comment:7
-    while ( mDeadlineTimer.expires_from_now() < boost::posix_time::microseconds ( 600 ) )
-    {
-      log ( Debug() , "Resetting deadline timer since it just got set to strange value, likely due to a bug within boost (expires_from_now was: ", mDeadlineTimer.expires_from_now() , ")." );
-      mDeadlineTimer.expires_from_now ( this->getBoostTimeoutPeriod() );
-    }
+    mDeadlineTimer.expires_after ( std::chrono::microseconds ( this->getBoostTimeoutPeriod().total_microseconds() ) );
 
     boost::asio::async_read ( mSocket , lAsioReplyBuffer ,  boost::asio::transfer_exactly ( 4 ), [&] (const boost::system::error_code& e, std::size_t n) { this->read_callback(e, n); });
     SteadyClock_t::time_point lNow = SteadyClock_t::now();
@@ -371,7 +360,7 @@ namespace uhal
 
       SteadyClock_t::time_point lNow = SteadyClock_t::now();
 
-      if ( mDeadlineTimer.expires_at () == boost::posix_time::pos_infin )
+      if ( mDeadlineTimer.expiry () == boost::asio::steady_timer::time_point::max() )
       {
         exception::TcpTimeout* lExc = new exception::TcpTimeout();
         log ( *lExc , "Timeout (" , Integer ( this->getBoostTimeoutPeriod().total_milliseconds() ) , " ms) occurred for receive (header) from ",
@@ -459,7 +448,7 @@ namespace uhal
       std::lock_guard<std::mutex> lLock ( mTransportLayerMutex );
       mSocket.close();
 
-      if ( mDeadlineTimer.expires_at () == boost::posix_time::pos_infin )
+      if ( mDeadlineTimer.expiry () == boost::asio::steady_timer::time_point::max() )
       {
         mAsynchronousException = new exception::TcpTimeout();
         log ( *mAsynchronousException , "Timeout (" , Integer ( this->getBoostTimeoutPeriod().total_milliseconds() ) , " milliseconds) occurred for receive (chunk) from ",
@@ -529,7 +518,7 @@ namespace uhal
 
     if ( mDispatchBuffers.empty() && mReplyBuffers.first.empty() )
     {
-      mDeadlineTimer.expires_from_now ( boost::posix_time::seconds(60) );
+      mDeadlineTimer.expires_after ( std::chrono::seconds(60) );
       NotifyConditionalVariable ( true );
     }
   }
@@ -542,7 +531,7 @@ namespace uhal
     std::lock_guard<std::mutex> lLock ( this->mTransportLayerMutex );
 
     // Check whether the deadline has passed. We compare the deadline against the current time since a new asynchronous operation may have moved the deadline before this actor had a chance to run.
-    if ( mDeadlineTimer.expires_at() <= boost::asio::deadline_timer::traits_type::now() )
+    if ( mDeadlineTimer.expiry() <= boost::asio::steady_timer::clock_type::now() )
     {
       // SETTING THE EXCEPTION HERE CAN APPEAR AS A TIMEOUT WHEN NONE ACTUALLY EXISTS
       if (  mDispatchBuffers.size() || mReplyBuffers.first.size() )
@@ -557,7 +546,7 @@ namespace uhal
       // The deadline has passed. The socket is closed so that any outstanding asynchronous operations are cancelled.
       mSocket.close();
       // There is no longer an active deadline. The expiry is set to positive infinity so that the actor takes no action until a new deadline is set.
-      mDeadlineTimer.expires_at ( boost::posix_time::pos_infin );
+      mDeadlineTimer.expires_at ( boost::asio::steady_timer::time_point::max() );
     }
 
     // Put the actor back to sleep.
