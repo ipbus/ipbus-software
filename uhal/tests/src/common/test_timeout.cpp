@@ -81,5 +81,42 @@ UHAL_TESTS_DEFINE_CLIENT_TEST_CASES(TimeoutTestSuite, check_timeout, DummyHardwa
 )
 
 
+// setTimeoutPeriod(0) disables the timeout: a reply that arrives later than the default timeout must still be
+// received, without any timeout exception. Direct UDP and TCP clients only, since the ControlHub applies its own
+// timeout towards the target, and the PCIe client has its own timeout handling.
+template <DeviceType type>
+void checkTimeoutDisabled(DummyHardwareFixture<type>& aFixture)
+{
+  aFixture.hwRunner.setReplyDelay( std::chrono::milliseconds(AbstractFixture::timeout) + std::chrono::seconds(1) );
+  HwInterface hw = aFixture.getHwInterface();
+  hw.setTimeoutPeriod(0);
+
+  uint32_t x = static_cast<uint32_t> ( rand() );
+  ValWord<uint32_t> y;
+  BOOST_CHECK_NO_THROW (
+    hw.getNode ( "REG" ).write ( x );
+    y = hw.getNode ( "REG" ).read();
+    hw.dispatch();
+  );
+  BOOST_CHECK ( y.valid() );
+  BOOST_CHECK ( x == y );
+}
+
+#define UHAL_TESTS_DEFINE_TIMEOUT_DISABLED_TEST_CASE( suite_name, device_type ) \
+  BOOST_AUTO_TEST_SUITE( suite_name ) \
+  BOOST_AUTO_TEST_SUITE( TimeoutTestSuite ) \
+  BOOST_FIXTURE_TEST_CASE( check_timeout_disabled , DummyHardwareFixture<device_type> ) \
+  { \
+    checkTimeoutDisabled(*this); \
+  } \
+  BOOST_AUTO_TEST_SUITE_END() \
+  BOOST_AUTO_TEST_SUITE_END()
+
+UHAL_TESTS_DEFINE_TIMEOUT_DISABLED_TEST_CASE( ipbusudp_1_3, IPBUS_1_3_UDP )
+UHAL_TESTS_DEFINE_TIMEOUT_DISABLED_TEST_CASE( ipbustcp_1_3, IPBUS_1_3_TCP )
+UHAL_TESTS_DEFINE_TIMEOUT_DISABLED_TEST_CASE( ipbusudp_2_0, IPBUS_2_0_UDP )
+UHAL_TESTS_DEFINE_TIMEOUT_DISABLED_TEST_CASE( ipbustcp_2_0, IPBUS_2_0_TCP )
+
+
 } // end ns tests
 } // end ns uhal

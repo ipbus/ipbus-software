@@ -55,6 +55,27 @@
 #include "uhal/ProtocolControlHub.hpp"
 
 
+namespace
+{
+  // Arms the transport deadline for the given timeout period. A period of pos_infin (setTimeoutPeriod(0), i.e. timeout
+  // disabled) is handled before the conversion to std::chrono: its total_microseconds() is INT64_MAX, which overflows
+  // the nanosecond steady_clock duration and would arm an already expired deadline. The disabled deadline is one tick
+  // before time_point::max(), so that it never expires and stays distinct from time_point::max(), which the callbacks
+  // read as "a timeout occurred".
+  void armDeadline ( boost::asio::steady_timer& aTimer, const boost::posix_time::time_duration& aTimeoutPeriod )
+  {
+    if ( aTimeoutPeriod.is_pos_infinity() )
+    {
+      aTimer.expires_at ( boost::asio::steady_timer::time_point::max() - boost::asio::steady_timer::duration ( 1 ) );
+    }
+    else
+    {
+      aTimer.expires_after ( std::chrono::microseconds ( aTimeoutPeriod.total_microseconds() ) );
+    }
+  }
+}
+
+
 namespace uhal
 {
 
@@ -164,7 +185,7 @@ namespace uhal
   void TCP< InnerProtocol , nr_buffers_per_send >::connect()
   {
       log ( Info() , "Attempting to create TCP connection to '" , mEndpoint.begin()->host_name() , "' port " , mEndpoint.begin()->service_name() , "." );
-    mDeadlineTimer.expires_after ( std::chrono::microseconds ( this->getBoostTimeoutPeriod().total_microseconds() ) );
+    armDeadline ( mDeadlineTimer , this->getBoostTimeoutPeriod() );
     boost::system::error_code lErrorCode;
     boost::asio::connect ( mSocket , mEndpoint , lErrorCode );
 
@@ -227,7 +248,7 @@ namespace uhal
     log ( Debug() , "Sending " , Integer ( mSendByteCounter ) , " bytes from ", Integer ( mDispatchBuffers.size() ), " buffers" );
     mSendByteCounter = htonl ( mSendByteCounter );
 
-    mDeadlineTimer.expires_after ( std::chrono::microseconds ( this->getBoostTimeoutPeriod().total_microseconds() ) );
+    armDeadline ( mDeadlineTimer , this->getBoostTimeoutPeriod() );
 
     boost::asio::async_write ( mSocket , lAsioSendBuffer , [&] (const boost::system::error_code& e, std::size_t n) { this->write_callback(e, n); });
     mPacketsInFlight += mDispatchBuffers.size();
@@ -323,7 +344,7 @@ namespace uhal
     lAsioReplyBuffer.push_back ( boost::asio::mutable_buffer ( &mReplyByteCounter , 4 ) );
     log ( Debug() , "Getting reply byte counter" );
     boost::asio::ip::tcp::endpoint lEndpoint;
-    mDeadlineTimer.expires_after ( std::chrono::microseconds ( this->getBoostTimeoutPeriod().total_microseconds() ) );
+    armDeadline ( mDeadlineTimer , this->getBoostTimeoutPeriod() );
 
     boost::asio::async_read ( mSocket , lAsioReplyBuffer ,  boost::asio::transfer_exactly ( 4 ), [&] (const boost::system::error_code& e, std::size_t n) { this->read_callback(e, n); });
     SteadyClock_t::time_point lNow = SteadyClock_t::now();

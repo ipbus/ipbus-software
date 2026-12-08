@@ -53,6 +53,27 @@
 #include "uhal/ProtocolIPbus.hpp"
 
 
+namespace
+{
+  // Arms the transport deadline for the given timeout period. A period of pos_infin (setTimeoutPeriod(0), i.e. timeout
+  // disabled) is handled before the conversion to std::chrono: its total_microseconds() is INT64_MAX, which overflows
+  // the nanosecond steady_clock duration and would arm an already expired deadline. The disabled deadline is one tick
+  // before time_point::max(), so that it never expires and stays distinct from time_point::max(), which the callbacks
+  // read as "a timeout occurred".
+  void armDeadline ( boost::asio::steady_timer& aTimer, const boost::posix_time::time_duration& aTimeoutPeriod )
+  {
+    if ( aTimeoutPeriod.is_pos_infinity() )
+    {
+      aTimer.expires_at ( boost::asio::steady_timer::time_point::max() - boost::asio::steady_timer::duration ( 1 ) );
+    }
+    else
+    {
+      aTimer.expires_after ( std::chrono::microseconds ( aTimeoutPeriod.total_microseconds() ) );
+    }
+  }
+}
+
+
 namespace uhal
 {
   template < typename InnerProtocol >
@@ -189,7 +210,7 @@ namespace uhal
     std::vector< boost::asio::const_buffer > lAsioSendBuffer;
     lAsioSendBuffer.push_back ( boost::asio::const_buffer ( mDispatchBuffers->getSendBuffer() , mDispatchBuffers->sendCounter() ) );
     log ( Debug() , "Sending " , Integer ( mDispatchBuffers->sendCounter() ) , " bytes" );
-    mDeadlineTimer.expires_after ( std::chrono::microseconds ( this->getBoostTimeoutPeriod().total_microseconds() ) );
+    armDeadline ( mDeadlineTimer , this->getBoostTimeoutPeriod() );
 
     mSocket.async_send_to ( lAsioSendBuffer , mEndpoint , [&] (const boost::system::error_code& e, std::size_t n) { this->write_callback(e, n); });
     mPacketsInFlight++;
@@ -274,7 +295,7 @@ namespace uhal
 
     std::vector<boost::asio::mutable_buffer> lAsioReplyBuffer ( 1 , boost::asio::mutable_buffer ( & ( mReplyMemory.at ( 0 ) ) , mReplyBuffers->replyCounter() ) );
     log ( Debug() , "Expecting " , Integer ( mReplyBuffers->replyCounter() ) , " bytes in reply." );
-    mDeadlineTimer.expires_after ( std::chrono::microseconds ( this->getBoostTimeoutPeriod().total_microseconds() ) );
+    armDeadline ( mDeadlineTimer , this->getBoostTimeoutPeriod() );
 
     mSocket.async_receive ( lAsioReplyBuffer , 0 , [&] (const boost::system::error_code& e, std::size_t n) { this->read_callback(e, n); });
   }
