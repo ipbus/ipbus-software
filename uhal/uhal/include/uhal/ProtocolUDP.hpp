@@ -52,7 +52,7 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/ip/udp.hpp>
-#include <boost/asio/deadline_timer.hpp>
+#include <boost/asio/steady_timer.hpp>
 
 #include "uhal/ClientInterface.hpp"
 #include "uhal/log/exception.hpp"
@@ -193,7 +193,7 @@ namespace uhal
       boost::asio::ip::udp::endpoint mEndpoint;
 
       //! The mechanism for providing the time-out
-      boost::asio::deadline_timer mDeadlineTimer;
+      boost::asio::steady_timer mDeadlineTimer;
 
       /**
         A block of memory into which we write replies, before copying them to their final destination
